@@ -8,18 +8,12 @@ if [ -z "$1" ]; then
 fi
 
 CANTIDAD=$1
-NGROK_TOKEN="3LQaoxRmS2LXv94B780RCqVteAX_7gxjeECBptFrQeJwQeRHB"
-VSIX_FILE="learning-activity-tracker-student-0.0.1.vsix"
+NGROK_TOKEN=""
 
 # Validaciones
 
 if [ -z "$NGROK_TOKEN" ]; then
   echo "Es necesario definir la variable NGROK_TOKEN con tu token de ngrok."
-  exit 1
-fi
-
-if [ ! -f "$VSIX_FILE" ]; then
-  echo "Error: No se encuentra '$VSIX_FILE' en el directorio actual."
   exit 1
 fi
 
