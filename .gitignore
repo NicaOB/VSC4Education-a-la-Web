@@ -1,0 +1,3 @@
+workspaces/
+nginx.conf
+docker-compose.yml
