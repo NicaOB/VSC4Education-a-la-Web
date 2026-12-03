@@ -1,3 +1,6 @@
 workspaces/
 nginx.conf
 docker-compose.yml
+.env
+.deploy-backup-*/
+.deploy-env-backup-*/

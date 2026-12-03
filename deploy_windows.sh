@@ -1,41 +1,75 @@
 #!/usr/bin/env bash
+set -Eeuo pipefail
 
-# Configuración inicial
+trap 'echo "Error en la línea $LINENO. El despliegue no se completó." >&2' ERR
 
-if [ -z "$1" ]; then
-  echo "Especificar cantidad de alumnos como argumento. Ejemplo: ./deploy_windows.sh 3"
+fail() {
+  echo "Error: $*" >&2
   exit 1
-fi
+}
 
+# Resolver las rutas desde la carpeta del script.
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+
+if [[ $# -ne 1 || ! $1 =~ ^[1-9][0-9]*$ ]]; then
+  fail "Indicá una cantidad entera positiva de alumnos. Ejemplo: ./deploy_windows.sh 3"
+fi
 CANTIDAD=$1
-NGROK_TOKEN=""
 
-# Validaciones
-
-if [ -z "$NGROK_TOKEN" ]; then
-  echo "Es necesario definir la variable NGROK_TOKEN con tu token de ngrok."
-  exit 1
+# Una variable exportada tiene prioridad sobre el archivo local.
+# Leer solo NGROK_TOKEN como texto, sin ejecutar el contenido de .env.
+if [[ -z ${NGROK_TOKEN:-} && -f .env ]]; then
+  token_pattern='^[[:space:]]*(export[[:space:]]+)?NGROK_TOKEN[[:space:]]*=[[:space:]]*(.*)$'
+  while IFS= read -r line || [[ -n $line ]]; do
+    line=${line%$'\r'}
+    if [[ $line =~ $token_pattern ]]; then
+      value=${BASH_REMATCH[2]}
+      value="${value%"${value##*[![:space:]]}"}"
+      case "$value" in
+        \"*\"|\'*\') value=${value:1:${#value}-2} ;;
+        *) value=${value%%[[:space:]#]*} ;;
+      esac
+      NGROK_TOKEN=$value
+    fi
+  done < .env
 fi
+[[ -n ${NGROK_TOKEN:-} ]] || fail "Configurá NGROK_TOKEN en .env o en el entorno. Consultá .env.example."
+export NGROK_TOKEN
+
+for tool in docker curl powershell.exe; do
+  command -v "$tool" >/dev/null 2>&1 || fail "No se encontró la dependencia: $tool"
+done
+docker info >/dev/null 2>&1 || fail "Docker no está disponible. Iniciá Docker Desktop."
+docker compose version >/dev/null 2>&1 || fail "Se necesita Docker Compose v2."
+docker image inspect code-server-aula:latest >/dev/null 2>&1 ||
+  fail "Falta la imagen local. Ejecutá: docker build -t code-server-aula:latest ."
+
+# Validar la configuración antes de reemplazar los archivos anteriores.
+COMPOSE_TMP=""
+NGINX_TMP=""
+cleanup() {
+  [[ -z $COMPOSE_TMP ]] || rm -f -- "$COMPOSE_TMP"
+  [[ -z $NGINX_TMP ]] || rm -f -- "$NGINX_TMP"
+}
+trap cleanup EXIT
+COMPOSE_TMP=$(mktemp ./docker-compose.XXXXXX.yml)
+NGINX_TMP=$(mktemp ./nginx.XXXXXX.conf)
 
 echo "=== 1. Preparando entorno para $CANTIDAD alumnos ==="
-
-# 1. Crear carpetas de trabajo
-for i in $(seq 1 "$CANTIDAD"); do
+for ((i=1; i<=CANTIDAD; i++)); do
   mkdir -p "workspaces/student_$i"
 done
 
-# 2. Generar nginx.conf dinámicamente
 echo "=== 2. Generando Nginx Proxy ==="
-cat <<EOF > nginx.conf
+cat > "$NGINX_TMP" <<'EOF'
 events {}
 http {
     server {
         listen 80;
         location = / { return 302 /alumno1/; }
 EOF
-
-for i in $(seq 1 "$CANTIDAD"); do
-cat <<EOF >> nginx.conf
+for ((i=1; i<=CANTIDAD; i++)); do
+  cat >> "$NGINX_TMP" <<EOF
         location /alumno$i/ {
             proxy_pass http://code-server-$i:8080/;
             proxy_set_header Host \$host;
@@ -47,15 +81,13 @@ cat <<EOF >> nginx.conf
         }
 EOF
 done
-
-cat <<EOF >> nginx.conf
+cat >> "$NGINX_TMP" <<'EOF'
     }
 }
 EOF
 
-# 3. Generar docker-compose.yml dinámicamente
 echo "=== 3. Generando Docker Compose ==="
-cat <<EOF > docker-compose.yml
+cat > "$COMPOSE_TMP" <<'EOF'
 x-code-server-base: &base-service
   image: code-server-aula:latest
   restart: unless-stopped
@@ -69,10 +101,8 @@ x-code-server-base: &base-service
 
 services:
 EOF
-
-# Agregar cada contenedor de alumno
-for i in $(seq 1 "$CANTIDAD"); do
-cat <<EOF >> docker-compose.yml
+for ((i=1; i<=CANTIDAD; i++)); do
+  cat >> "$COMPOSE_TMP" <<EOF
   code-server-$i:
     <<: *base-service
     container_name: student_editor_$i
@@ -83,9 +113,7 @@ cat <<EOF >> docker-compose.yml
 
 EOF
 done
-
-# Agregar Nginx
-cat <<EOF >> docker-compose.yml
+cat >> "$COMPOSE_TMP" <<'EOF'
   nginx:
     image: nginx:alpine
     container_name: reverse_proxy
@@ -94,10 +122,10 @@ cat <<EOF >> docker-compose.yml
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
 EOF
-for i in $(seq 1 "$CANTIDAD"); do echo "      - code-server-$i" >> docker-compose.yml; done
-
-# Agregar Ngrok (1 solo túnel a Nginx)
-cat <<EOF >> docker-compose.yml
+for ((i=1; i<=CANTIDAD; i++)); do
+  echo "      - code-server-$i" >> "$COMPOSE_TMP"
+done
+cat >> "$COMPOSE_TMP" <<'EOF'
 
   ngrok:
     image: ngrok/ngrok:latest
@@ -105,34 +133,70 @@ cat <<EOF >> docker-compose.yml
     restart: unless-stopped
     command: http nginx:80
     environment:
-      - NGROK_AUTHTOKEN=$NGROK_TOKEN
+      NGROK_AUTHTOKEN: ${NGROK_TOKEN:?Definí NGROK_TOKEN en el entorno}
     ports:
-      - "4040:4040"
+      - "127.0.0.1:4040:4040"
     depends_on:
       - nginx
 EOF
 
+docker compose -f "$COMPOSE_TMP" config --quiet
+mv -f -- "$COMPOSE_TMP" docker-compose.yml
+# Mantener el archivo montado si Nginx ya estaba ejecutándose.
+cat "$NGINX_TMP" > nginx.conf
+
 echo "=== 4. Levantando contenedores ==="
-docker compose down --remove-orphans > /dev/null 2>&1 || true
-docker compose up -d
+docker compose up -d --remove-orphans
+if ! nginx_output=$(docker compose exec -T nginx nginx -t 2>&1); then
+  fail "La validación de Nginx falló: $nginx_output"
+fi
+if ! nginx_output=$(docker compose exec -T nginx nginx -s reload 2>&1); then
+  fail "La recarga de Nginx falló: $nginx_output"
+fi
 
-echo "Esperando que ngrok genere la URL..."
-sleep 8
+echo "Esperando que los editores y ngrok estén disponibles (hasta 90 segundos)..."
+deadline=$((SECONDS + 90))
+BASE_URL=""
+ready=false
+while (( SECONDS < deadline )); do
+  # Leer JSON sin depender de espacios ni del orden de sus claves.
+  if BASE_URL=$(curl --fail --silent --show-error --connect-timeout 2 --max-time 3 \
+      http://127.0.0.1:4040/api/tunnels 2>/dev/null |
+      powershell.exe -NoProfile -NonInteractive -Command '
+        $ErrorActionPreference = "Stop"
+        try {
+          $response = ($input | Out-String) | ConvertFrom-Json
+          $url = $response.tunnels | Where-Object { $_.public_url -like "https://*" } | Select-Object -First 1 -ExpandProperty public_url
+          if (-not $url) { exit 1 }
+          Write-Output $url
+        } catch { exit 1 }
+      ' 2>/dev/null); then
+    BASE_URL=${BASE_URL//$'\r'/}
+    ready=true
+    for ((i=1; i<=CANTIDAD; i++)); do
+      if (( SECONDS >= deadline )) || ! MSYS_NO_PATHCONV=1 docker compose exec -T nginx \
+          wget -q -T 3 -O /dev/null "http://127.0.0.1/alumno$i/healthz" >/dev/null 2>&1; then
+        ready=false
+        break
+      fi
+    done
+    if [[ $ready == true ]]; then
+      break
+    fi
+  fi
+  sleep 2
+done
 
-# 5. Obtener URL y mostrar links
-BASE_URL=$(curl -s http://127.0.0.1:4040/api/tunnels | grep -o '"public_url":"https://[^"]*"' | cut -d'"' -f4 | head -n 1)
+if [[ $ready != true ]]; then
+  docker compose ps >&2 || true
+  fail "Los servicios no estuvieron listos a tiempo. Revisá: docker compose logs --tail=80"
+fi
 
 echo ""
 echo "=================================================="
 echo " LINKS PARA LOS ALUMNOS:"
-
 echo "=================================================="
-
-if [ -n "$BASE_URL" ]; then
-  for i in $(seq 1 "$CANTIDAD"); do
-    echo "Alumno $i -> $BASE_URL/alumno$i/"
-  done
-else
-  echo "Error obteniendo la URL. Revisa los logs: docker logs ngrok_tunnel_agent"
-fi
+for ((i=1; i<=CANTIDAD; i++)); do
+  echo "Alumno $i -> $BASE_URL/alumno$i/"
+done
 echo "=================================================="

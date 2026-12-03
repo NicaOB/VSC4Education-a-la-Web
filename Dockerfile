@@ -11,6 +11,9 @@ RUN apt-get update && apt-get install -y \
 
 USER coder
 
+# Confiar en el workspace montado desde Windows para las operaciones de Git.
+RUN git config --global --add safe.directory /home/coder/project
+
 # Instalar la extensión de estudiantes dentro de la imagen
-COPY learning-activity-tracker-student-0.0.1.vsix /tmp/plugin.vsix
+COPY learning-activity-tracker-student-0.2.vsix /tmp/plugin.vsix
 RUN code-server --install-extension /tmp/plugin.vsix
