@@ -4,19 +4,20 @@ Entorno para utilizar la extensión de estudiantes de VSC4Education desde el
 navegador. Crea un contenedor de code-server por alumno, Nginx como proxy y un
 túnel de ngrok para compartir los enlaces de acceso.
 
-> **Alcance actual:** `deploy_windows.sh` está preparado para pruebas locales en
-> Windows con Git Bash, Docker Desktop y ngrok. Su instalación en un servidor
+> **Alcance actual**
+>
+> `deploy_linux.sh` está preparado para pruebas locales en Linux con Docker y ngrok. Su instalación en un servidor
 > propio requiere adaptar el acceso público, HTTPS y la autenticación.
 > code-server se inicia con `--auth none`: conocer el enlace permite acceder al
 > entorno correspondiente. Las rutas `/alumnoN/` no autentican al alumno.
 
 ## Requisitos
 
-- Windows con Git Bash para ejecutar los scripts `.sh`.
-- Docker Desktop iniciado y configurado para contenedores Linux.
+- Linux con Bash para ejecutar los scripts `.sh`.
+- Docker en ejecución y accesible desde la terminal. Comprobalo con `docker info`.
 - Docker Compose v2, disponible mediante `docker compose`.
-- `curl` y `powershell.exe` disponibles en la terminal. PowerShell se utiliza
-  para interpretar la respuesta JSON de la API de ngrok.
+- `curl` y `python3` disponibles en la terminal. El script usa Python para
+  leer la respuesta JSON de la API de ngrok.
 - Una cuenta de ngrok y su token de autenticación.
 - `learning-activity-tracker-student-0.2.vsix` en la raíz de este proyecto.
 - Conectividad para descargar las imágenes y dependencias al preparar el entorno.
@@ -27,7 +28,7 @@ túnel de ngrok para compartir los enlaces de acceso.
 
 ## Preparación
 
-Ejecutar los siguientes comandos desde Git Bash, en la carpeta del proyecto.
+Ejecutar los siguientes comandos en una terminal de Linux, desde la carpeta del proyecto.
 
 ### Configurar el token
 
@@ -55,8 +56,8 @@ docker build -t code-server-aula:latest .
 ```
 
 El Dockerfile parte de `codercom/code-server:latest`, instala Node.js, npm y el
-JDK predeterminado, configura Git para confiar en `/home/coder/project` e instala
-el VSIX como usuario `coder`.
+JDK predeterminado, registra `/home/coder/project` como directorio seguro para
+Git e instala el VSIX como usuario `coder`.
 
 **El script de despliegue no construye la imagen:** comprueba que exista
 `code-server-aula:latest` y utiliza esa imagen local. Después de reemplazar el
@@ -68,7 +69,7 @@ la misma etiqueta reemplaza la imagen a la que apunta esa etiqueta.
 ## Despliegue
 
 ```bash
-./deploy_windows.sh 6
+./deploy_linux.sh 6
 ```
 
 El argumento es la cantidad de alumnos y debe ser un entero positivo. El script
@@ -127,10 +128,10 @@ copias simultáneamente hay que separar esos nombres y el puerto.
 
 ## Apagado
 
-Desde la carpeta del proyecto, en Git Bash:
+Para finalizar la sesión, ejecutar desde la carpeta del proyecto.
 
 ```bash
-./stop_deploy.sh
+bash stop_deploy.sh
 ```
 
 Ejecuta `docker compose down` para detener y eliminar los contenedores del
@@ -138,7 +139,7 @@ despliegue y su red. Después elimina `docker-compose.yml` y `nginx.conf`.
 Conserva las imágenes, `.env` y `workspaces/`. El próximo despliegue vuelve a
 generar las configuraciones y los contenedores.
 
-Ejecutar el apagado desde la carpeta del proyecto y mantener el token configurado. Si aparece un error, comprobar el estado de los contenedores: el script actual puede mostrar el mensaje final aunque el apagado haya fallado.
+Mantener el token configurado durante el apagado. Si aparece un error, comprobar el estado de los contenedores: el script actual puede mostrar el mensaje final aunque el apagado haya fallado.
 
 ## Diagnóstico
 
@@ -163,7 +164,7 @@ automáticamente el archivo anterior.
 
 ## Adaptación a un servidor propio
 
-El despliegue actual fue preparado para probarlo en una computadora con Windows
+El despliegue actual fue preparado para probarlo en una computadora con Linux
 y compartir el acceso mediante ngrok. Para utilizarlo en un servidor propio,
 habrá que ajustar algunos puntos:
 
@@ -176,8 +177,6 @@ habrá que ajustar algunos puntos:
   configuración de cada alumno, y cómo se harán las copias de seguridad.
 - **Cantidad de alumnos:** comprobar cuántos entornos puede ejecutar el servidor
   al mismo tiempo.
-- **Sistema del servidor:** adaptar las partes del script que hoy dependen de
-  Windows si el servidor utiliza Linux.
 
 Estos ajustes corresponden a la instalación en el servidor. La estructura actual
 con Docker y el script puede seguir utilizándose como base.
@@ -199,6 +198,7 @@ el Dockerfile y reconstruir la imagen.
 ## Prueba
 
 Para realizar una prueba dejé en la carpeta /actividad_prueba un ZIP, una vez
-desplegado el entorno mover el zip a /workspace/student_n según se requiera.
+desplegado el entorno, copiar el ZIP a `workspaces/student_N/` en el host,
+donde `N` es el número del alumno.
 Desde la extensión, en la barra lateral se pueden acceder a los diferentes shortcuts.
 Recomiendo crear una carpeta nueva en donde se descomprima el ZIP (dentro del entorno).
